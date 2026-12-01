@@ -34,7 +34,7 @@ This specification defines the read API of a revocation service: a service [prin
 
 A revocation record associates a revoked delegation with the `/ucan/revoke` invocation that revoked it (its _cause_), the [path witness][UCAN revocation path witness] delegations proving the revoker was an issuer in the delegation's chain, and the _proof_ delegations that let the cause's issuer revoke on behalf of its [authority].
 
-A record's `recorded_at` field is the time the record was recorded by the revocation service — not necessarily the time the revocation was issued — as an integer count of nanoseconds since the Unix epoch.
+A record's `recorded_at` field is the time the record was recorded by the revocation service — not necessarily the time the revocation was issued — as an integer count of seconds since the Unix epoch, the form UCAN uses for its own times.
 
 A delegation can have several records, one for each `/ucan/revoke` invocation that revoked it, for example from different [authorities][authority]. A repeat of an invocation already recorded leaves the stored record unchanged.
 
@@ -129,7 +129,7 @@ type Revocation struct {
   cause       Envelope   # the /ucan/revoke invocation that revoked the delegation
   path        [Envelope] # path witness delegations, root first
   proof       [Envelope] # delegations of /ucan/revoke from the authority to the cause's issuer
-  recorded_at Int        # nanoseconds since the Unix epoch when the record was recorded
+  recorded_at Int        # seconds since the Unix epoch when the record was recorded
 }
 ```
 
@@ -222,7 +222,7 @@ A response with one record, in DAG-JSON:
       ]
     ],
     "proof": [],
-    "recorded_at": 1796128072460820000,
+    "recorded_at": 1796128072,
     "revoke": {
       "/": "bafyreidmcmyv2zm5kelcka3deukonvzscaln55d67dtilogwz53v4wumwe"
     }
@@ -278,7 +278,7 @@ type FirehoseRevocation struct {
   path        [Link] # CIDs of the path witness delegations, root first
   cause       Link   # CID of the /ucan/revoke invocation
   authority   String # DID of the revocation's authority: the subject of the /ucan/revoke invocation
-  recorded_at Int    # nanoseconds since the Unix epoch when the record was recorded
+  recorded_at Int    # seconds since the Unix epoch when the record was recorded
 }
 ```
 
@@ -287,11 +287,11 @@ type FirehoseRevocation struct {
 
 ```go
 type FirehoseRevocation struct {
-	Revoke     cid.Cid         `dagjsongen:"revoke"`
-	Path       []cid.Cid       `dagjsongen:"path"`
-	Cause      cid.Cid         `dagjsongen:"cause"`
-	Authority  did.DID         `dagjsongen:"authority"`
-	RecordedAt jsg.DagJsonTime `dagjsongen:"recorded_at"`
+	Revoke     cid.Cid   `dagjsongen:"revoke"`
+	Path       []cid.Cid `dagjsongen:"path"`
+	Cause      cid.Cid   `dagjsongen:"cause"`
+	Authority  did.DID   `dagjsongen:"authority"`
+	RecordedAt api.Time  `dagjsongen:"recorded_at"`
 }
 ```
 
@@ -310,7 +310,7 @@ id: 41
 
 id: 42
 event: revocation
-data: {"revoke":{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"},"path":[{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"}],"cause":{"/":"bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm"},"authority":"did:key:zAlice","recorded_at":1784278800000000000}
+data: {"revoke":{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"},"path":[{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"}],"cause":{"/":"bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm"},"authority":"did:key:zAlice","recorded_at":1784278800}
 ```
 
 # Verifier Guidance
