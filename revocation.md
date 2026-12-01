@@ -12,13 +12,13 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Abstract
 
-This specification defines an HTTP API for checking [UCAN] delegations for revocation. It allows a verifier to look up the revocation status of an individual delegation, and to subscribe to a stream of revocations in order to maintain a local revocation set.
+This specification defines an HTTP API for checking [UCAN] delegations for revocation. It allows a verifier to list the revocations of an individual delegation, and to subscribe to a stream of revocations in order to maintain a local revocation set.
 
 # Introduction
 
 [UCAN revocation] defines how a delegation is revoked: an issuer in the delegation chain invokes `/ucan/revoke`, identifying the revoked delegation and providing a [path witness][UCAN revocation path witness] — the delegation chain proving the revoker's place in it. What that specification leaves open is how verifiers _discover_ revocations.
 
-This specification defines the read API of a revocation service: a service [principal] that accepts `/ucan/revoke` invocations and serves the resulting revocation records over HTTP, both individually and as a stream.
+This specification defines the read API of a revocation service: a service [principal] that accepts `/ucan/revoke` invocations and serves the resulting revocation records over HTTP, both by delegation and as a stream.
 
 ## Concepts
 
@@ -32,13 +32,13 @@ This specification defines the read API of a revocation service: a service [prin
 
 ### Revocation Record
 
-A revocation record associates a revoked delegation with the `/ucan/revoke` invocation that revoked it (its _cause_) and the [path witness][UCAN revocation path witness] delegations proving the revoker was an issuer in the delegation's chain.
+A revocation record associates a revoked delegation with the `/ucan/revoke` invocation that revoked it (its _cause_), the [path witness][UCAN revocation path witness] delegations proving the revoker was an issuer in the delegation's chain, and the _proof_ delegations that let the cause's issuer revoke on behalf of its [authority].
 
-A record's `recorded_at` field is the time the record was recorded by the revocation service — not necessarily the time the revocation was issued.
+A record's `recorded_at` field is the time the record was recorded by the revocation service — not necessarily the time the revocation was issued — as an integer count of seconds since the Unix epoch, the form UCAN uses for its own times.
 
-A delegation has at most one record. A revocation of a delegation that already has one leaves the stored record unchanged.
+A delegation can have several records, one for each `/ucan/revoke` invocation that revoked it, for example from different [authorities][authority]. A repeat of an invocation already recorded leaves the stored record unchanged.
 
-The revocation service MAY remove a record once the revoked delegation has expired, keeping it for an allowance for clock skew past the expiry. An expired delegation is refused whether or not it was revoked, so its record no longer changes any decision. A record of a delegation that never expires MUST be kept. A removed record is not found by [Get Revocation], and a [Revocation Firehose] stream that had not yet reached it skips it.
+The revocation service MAY remove a record once the revoked delegation has expired, keeping it for an allowance for clock skew past the expiry. An expired delegation is refused whether or not it was revoked, so its record no longer changes any decision. A record of a delegation that never expires MUST be kept. A removed record is no longer returned by [List Revocations], and a [Revocation Firehose] stream that had not yet reached it skips it.
 
 ### Authority
 
@@ -46,7 +46,7 @@ A revocation's authority is the [principal] whose authority revokes the delegati
 
 ### Schema Notation
 
-Records in this document are described using [IPLD Schema] notation, accompanied by equivalent Go types whose `dagjsongen` tags define the wire keys. Records are encoded as [DAG-JSON].
+Records in this document are described using [IPLD Schema] notation, accompanied by equivalent Go types whose `dagjsongen` and `cborgen` tags define the wire keys. Stream records are encoded as [DAG-JSON]; [List Revocations] serves DAG-JSON or [DAG-CBOR].
 
 # Publishing Revocations
 
@@ -91,29 +91,56 @@ If verification succeeds the service MUST persist a [revocation record] and make
 
 # HTTP API
 
-## Get Revocation
+## List Revocations
 
 ```
-GET /revocation/{cid}
+GET /revocations/{cid}?after={cursor}&limit={limit}
 ```
 
-Retrieves the [revocation record] for a delegation. `{cid}` is the string encoded CID of the delegation to check.
+Lists the [revocation record]s of a delegation, in the order the service recorded them. `{cid}` is the string encoded CID of the delegation. A delegation can have several records, and a [verifier] applies each one only to the chains its [authority] is in, so the response carries every record rather than a single answer.
 
-If a revocation exists for the delegation, the service MUST respond with HTTP status `200` and a [DAG-JSON] encoded [revocation record] body with `Content-Type: application/vnd.ipld.dag-json`. Since revocations are permanent, successful responses MAY be served with a long-lived, immutable cache policy (e.g. `Cache-Control: public, max-age=31536000, immutable`).
+If `{cid}` is not a valid CID, the service MUST respond with HTTP status `400`. Otherwise it MUST respond with HTTP status `200` and an array of records, which is empty when the delegation has no revocations.
 
-If no revocation exists for the delegation, the service MUST respond with HTTP status `404`. Not found responses MUST NOT be cached as immutable — the delegation may be revoked later.
+### Pagination
 
-If `{cid}` is not a valid CID, the service MUST respond with HTTP status `400`.
+A response holds one page of records. `after` is a cursor of the [Revocation Firehose], and the page starts with the first record after it; it defaults to `0`, the start. `limit` is the most records the page holds. The service MUST NOT return more than 100 records in a page, and serves 100 when `limit` is absent or larger. The service MUST respond with HTTP status `400` if `after` is not a cursor, or `limit` is not a whole number of at least `1`.
 
-### Get Revocation Record Schema
+When more records follow the page, the service MUST send a `Link` header ([RFC 8288]) with `rel="next"`, naming the URL of the next page. A response without one is the last page. The service SHOULD write the link as a query alone, which a client resolves against the URL it requested, so the link stays correct when a proxy serves the service under a path prefix that the service does not see. For example:
+
+```
+Link: <?after=57&limit=100>; rel="next"
+```
+
+### Encoding
+
+The service MUST respond with [DAG-JSON] (`Content-Type: application/vnd.ipld.dag-json`) unless the request's `Accept` header prefers [DAG-CBOR] (`application/vnd.ipld.dag-cbor`), in which case it MUST respond with DAG-CBOR. If the `Accept` header allows neither, the service MUST respond with HTTP status `406`.
+
+Each record embeds the revocation invocation and the delegations as [envelope][UCAN envelope]s in the response's own encoding, as IPLD data. A verifier converts each back to DAG-CBOR to check its signature, as the [UCAN] specification requires of a token presented in another encoding.
+
+### Caching
+
+Records are added to a delegation's list until the delegation expires, so a response MUST NOT be cached without revalidation. The service MUST send `Cache-Control: no-cache`, `Vary: Accept`, and an `ETag` that changes whenever the page's records, or whether more follow, change. It MUST respond with HTTP status `304` to a request whose `If-None-Match` header matches.
+
+### List Revocations Record Schema
 
 ```ipldsch
 type Revocation struct {
-  revoke      Link    # CID of the revoked delegation
-  path        [Bytes] # encoded path witness delegations, root first
-  cause       Bytes   # encoded /ucan/revoke invocation that revoked the delegation
-  recorded_at String  # RFC3339 time the record was recorded
+  revoke      Link       # CID of the revoked delegation
+  cause       Envelope   # the /ucan/revoke invocation that revoked the delegation
+  path        [Envelope] # path witness delegations, root first
+  proof       [Envelope] # delegations of /ucan/revoke from the authority to the cause's issuer
+  recorded_at Int        # seconds since the Unix epoch when the record was recorded
 }
+
+# A UCAN envelope: the signature, and the payload it signs
+type Envelope struct {
+  signature  Bytes      # signature over the DAG-CBOR encoding of sigPayload
+  sigPayload SigPayload
+} representation tuple
+
+# The varsig header under "h", and the token's payload under its type tag,
+# such as "ucan/inv@1.0.0-rc.1" or "ucan/dlg@1.0.0-rc.1"
+type SigPayload {String:Any}
 ```
 
 <details>
@@ -121,28 +148,96 @@ type Revocation struct {
 
 ```go
 type Revocation struct {
-	Revoke     cid.Cid         `dagjsongen:"revoke"`
-	Path       [][]byte        `dagjsongen:"path"`
-	Cause      []byte          `dagjsongen:"cause"`
-	RecordedAt jsg.DagJsonTime `dagjsongen:"recorded_at"`
+	Revoke     cid.Cid                  `dagjsongen:"revoke" cborgen:"revoke"`
+	Cause      *invocation.Invocation   `dagjsongen:"cause" cborgen:"cause"`
+	Path       []*delegation.Delegation `dagjsongen:"path" cborgen:"path"`
+	Proof      []*delegation.Delegation `dagjsongen:"proof" cborgen:"proof"`
+	RecordedAt api.Time                 `dagjsongen:"recorded_at" cborgen:"recorded_at"`
 }
 ```
 
 </details>
 
-The `path` and `cause` fields carry the complete DAG-CBOR encoded [envelope][UCAN envelope]s of the witness delegations and the revocation invocation respectively — the record is self-contained and verifiable. A [verifier] SHOULD verify that the `cause` is a valid `/ucan/revoke` invocation whose `revoke` argument matches the record, and that the path witness proves the revocation issuer was an issuer in the delegation's chain. The revocation's [authority] is the subject of the `cause`.
+The record is self-contained and verifiable. A [verifier] SHOULD verify that the `cause` is a valid `/ucan/revoke` invocation whose `revoke` argument matches the record, and that the path witness proves the revocation issuer was an issuer in the delegation's chain. The revocation's [authority] is the subject of the `cause`.
 
-### Get Revocation Example
+`proof` holds the delegations that let the cause's issuer revoke on behalf of its subject, in the order the cause lists them. It is empty when the issuer is the authority. The service accepts only revocations whose subject is their issuer, so it is always empty.
+
+### List Revocations Example
+
+A response with one record, in DAG-JSON:
 
 ```json
-{
-  "revoke": { "/": "bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4" },
-  "cause": { "/": { "bytes": "omF2AWNjYXBnL3VjYW4vcmV2b2tl" } },
-  "path": [
-    { "/": { "bytes": "omF2AWNjYXBsL3Rlc3QvaW52b2tl" } }
-  ],
-  "recorded_at": "2026-07-17T09:00:00Z"
-}
+[
+  {
+    "cause": [
+      {
+        "/": {
+          "bytes": "jaQvcWQYf/NGiDXk10nbiN74pWLV7HgVv6FHsqG/WItGhmVQINaCATuZTXwm6x15OVz75hSxmBEsnGx5gNT8Cw"
+        }
+      },
+      {
+        "h": {
+          "/": {
+            "bytes": "NAHtAe0BE3E"
+          }
+        },
+        "ucan/inv@1.0.0-rc.1": {
+          "args": {
+            "path": [],
+            "revoke": {
+              "/": "bafyreidmcmyv2zm5kelcka3deukonvzscaln55d67dtilogwz53v4wumwe"
+            }
+          },
+          "aud": "did:key:z6MkpBX9foWb6iavuovAo5zBP8Z6Rkhg4nC9dVoowtsGKDFq",
+          "cmd": "/ucan/revoke",
+          "exp": 1796128102,
+          "iss": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf",
+          "nonce": {
+            "/": {
+              "bytes": "r5NdH9zPGrDzUZPtfR7ZUQ"
+            }
+          },
+          "prf": [],
+          "sub": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf"
+        }
+      }
+    ],
+    "path": [
+      [
+        {
+          "/": {
+            "bytes": "WKPEVIOrF9nrVJuPHVfn6YpAW+H5bI3Tz60gbCPFPpjXfedPpewFSIJbrebaM3QYSVUlbOGqitFJQnGt6zDUCA"
+          }
+        },
+        {
+          "h": {
+            "/": {
+              "bytes": "NAHtAe0BE3E"
+            }
+          },
+          "ucan/dlg@1.0.0-rc.1": {
+            "aud": "did:key:z6MkhXXkkqRDNsaqDMuZNFQfownanzYCAe1AFT4qeip8bJPy",
+            "cmd": "/test/invoke",
+            "exp": 1796128102,
+            "iss": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf",
+            "nonce": {
+              "/": {
+                "bytes": "/MHdvTZjsEkGAqOr942opg"
+              }
+            },
+            "pol": [],
+            "sub": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf"
+          }
+        }
+      ]
+    ],
+    "proof": [],
+    "recorded_at": 1796128072,
+    "revoke": {
+      "/": "bafyreidmcmyv2zm5kelcka3deukonvzscaln55d67dtilogwz53v4wumwe"
+    }
+  }
+]
 ```
 
 ## Revocation Firehose
@@ -193,7 +288,7 @@ type FirehoseRevocation struct {
   path        [Link] # CIDs of the path witness delegations, root first
   cause       Link   # CID of the /ucan/revoke invocation
   authority   String # DID of the revocation's authority: the subject of the /ucan/revoke invocation
-  recorded_at String # RFC3339 time the record was recorded
+  recorded_at Int    # seconds since the Unix epoch when the record was recorded
 }
 ```
 
@@ -202,17 +297,17 @@ type FirehoseRevocation struct {
 
 ```go
 type FirehoseRevocation struct {
-	Revoke     cid.Cid         `dagjsongen:"revoke"`
-	Path       []cid.Cid       `dagjsongen:"path"`
-	Cause      cid.Cid         `dagjsongen:"cause"`
-	Authority  did.DID         `dagjsongen:"authority"`
-	RecordedAt jsg.DagJsonTime `dagjsongen:"recorded_at"`
+	Revoke     cid.Cid   `dagjsongen:"revoke"`
+	Path       []cid.Cid `dagjsongen:"path"`
+	Cause      cid.Cid   `dagjsongen:"cause"`
+	Authority  did.DID   `dagjsongen:"authority"`
+	RecordedAt api.Time  `dagjsongen:"recorded_at"`
 }
 ```
 
 </details>
 
-The compact record carries links and the revocation's [authority], which is enough for a [verifier] to decide which chains the revocation applies to without fetching the cause. A verifier SHOULD apply a record that has no `authority`, or a null one, to every chain that contains the revoked delegation. The full witness and cause blocks for a streamed revocation MAY be obtained from [Get Revocation].
+The compact record carries links and the revocation's [authority], which is enough for a [verifier] to decide which chains the revocation applies to without fetching the cause. A verifier SHOULD apply a record that has no `authority`, or a null one, to every chain that contains the revoked delegation. The full witness and cause for a streamed revocation MAY be obtained from [List Revocations].
 
 ### Firehose Example
 
@@ -225,12 +320,12 @@ id: 41
 
 id: 42
 event: revocation
-data: {"revoke":{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"},"path":[{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"}],"cause":{"/":"bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm"},"authority":"did:key:zAlice","recorded_at":"2026-07-17T09:00:00Z"}
+data: {"revoke":{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"},"path":[{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"}],"cause":{"/":"bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm"},"authority":"did:key:zAlice","recorded_at":1784278800}
 ```
 
 # Verifier Guidance
 
-A [verifier] validating an invocation SHOULD check every delegation in its proof chain against a revocation service, either by looking up each delegation with [Get Revocation] or by maintaining a local revocation set fed by the [Revocation Firehose].
+A [verifier] validating an invocation SHOULD check every delegation in its proof chain against a revocation service, either by listing each delegation's revocations with [List Revocations] or by maintaining a local revocation set fed by the [Revocation Firehose]. A verifier that lists revocations MUST read every page, since the record that applies to its chain can be on any of them.
 
 A verifier MUST apply a revocation only to a proof chain in which the revocation's [authority] issued the revoked delegation or a delegation above it. A revocation that does not apply to a chain MUST NOT make that chain invalid. When one chain is ruled out by a revocation, the verifier MAY look for another chain to the same delegation that the revocation does not apply to.
 
@@ -244,9 +339,11 @@ Revocations are permanent: a revocation cannot be un-revoked, and a verifier MAY
 [principal]: https://github.com/ucan-wg/spec#principals
 [IPLD Schema]: https://ipld.io/docs/schemas/
 [DAG-JSON]: https://ipld.io/docs/codecs/known/dag-json/
+[DAG-CBOR]: https://ipld.io/docs/codecs/known/dag-cbor/
+[RFC 8288]: https://www.rfc-editor.org/rfc/rfc8288
 [SSE]: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
 [revocation record]: #revocation-record
 [authority]: #authority
 [verifier]: #roles
-[Get Revocation]: #get-revocation
+[List Revocations]: #list-revocations
 [Revocation Firehose]: #revocation-firehose
