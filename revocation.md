@@ -105,10 +105,10 @@ If `{cid}` is not a valid CID, the service MUST respond with HTTP status `400`. 
 
 A response holds one page of records. `after` is a cursor of the [Revocation Firehose], and the page starts with the first record after it; it defaults to `0`, the start. `limit` is the most records the page holds. The service MUST NOT return more than 100 records in a page, and serves 100 when `limit` is absent or larger. The service MUST respond with HTTP status `400` if `after` is not a cursor, or `limit` is not a whole number of at least `1`.
 
-When more records follow the page, the service MUST send a `Link` header ([RFC 8288]) with `rel="next"`, naming the URL of the next page. A response without one is the last page. For example:
+When more records follow the page, the service MUST send a `Link` header ([RFC 8288]) with `rel="next"`, naming the URL of the next page. A response without one is the last page. The service SHOULD write the link as a query alone, which a client resolves against the URL it requested, so the link stays correct when a proxy serves the service under a path prefix that the service does not see. For example:
 
 ```
-Link: </revocations/bafy..dlgBob?after=57&limit=100>; rel="next"
+Link: <?after=57&limit=100>; rel="next"
 ```
 
 ### Encoding
