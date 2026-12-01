@@ -160,40 +160,72 @@ A response with one record, in DAG-JSON:
 [
   {
     "cause": [
-      { "/": { "bytes": "qYiSxrb9ji5hlGtkhpfnaVipsRH7gAZE38JVp7BNgPvF8lusdz/5J7UQr9Q+lQEokWRkHPXvTcK+THB2d4gpDQ" } },
       {
-        "h": { "/": { "bytes": "NAHtAe0BE3E" } },
+        "/": {
+          "bytes": "jaQvcWQYf/NGiDXk10nbiN74pWLV7HgVv6FHsqG/WItGhmVQINaCATuZTXwm6x15OVz75hSxmBEsnGx5gNT8Cw"
+        }
+      },
+      {
+        "h": {
+          "/": {
+            "bytes": "NAHtAe0BE3E"
+          }
+        },
         "ucan/inv@1.0.0-rc.1": {
-          "args": {},
-          "cmd": "/test/revoke",
-          "exp": 1796127251,
-          "iss": "did:key:z6MkhGsQ2sfKvzD9z88QsMq6uErMNeNgKDyrZ6nFJ7JK6tAH",
-          "nonce": { "/": { "bytes": "DEorEgTKzvi+1kw1VHJ6HQ" } },
+          "args": {
+            "path": [],
+            "revoke": {
+              "/": "bafyreidmcmyv2zm5kelcka3deukonvzscaln55d67dtilogwz53v4wumwe"
+            }
+          },
+          "aud": "did:key:z6MkpBX9foWb6iavuovAo5zBP8Z6Rkhg4nC9dVoowtsGKDFq",
+          "cmd": "/ucan/revoke",
+          "exp": 1796128102,
+          "iss": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf",
+          "nonce": {
+            "/": {
+              "bytes": "r5NdH9zPGrDzUZPtfR7ZUQ"
+            }
+          },
           "prf": [],
-          "sub": "did:key:z6MkhGsQ2sfKvzD9z88QsMq6uErMNeNgKDyrZ6nFJ7JK6tAH"
+          "sub": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf"
         }
       }
     ],
     "path": [
       [
-        { "/": { "bytes": "uneOyRcWM2oElGdmuQp9b1YIEM6c+hfwu5Z6Pdou4jSKH0+UQ3mQ0kJ/EWdzF34hlkvZoIQOvoIFfIKD6qZ4Cg" } },
         {
-          "h": { "/": { "bytes": "NAHtAe0BE3E" } },
+          "/": {
+            "bytes": "WKPEVIOrF9nrVJuPHVfn6YpAW+H5bI3Tz60gbCPFPpjXfedPpewFSIJbrebaM3QYSVUlbOGqitFJQnGt6zDUCA"
+          }
+        },
+        {
+          "h": {
+            "/": {
+              "bytes": "NAHtAe0BE3E"
+            }
+          },
           "ucan/dlg@1.0.0-rc.1": {
-            "aud": "did:key:z6MkhGsQ2sfKvzD9z88QsMq6uErMNeNgKDyrZ6nFJ7JK6tAH",
-            "cmd": "/test/revoke",
-            "exp": 1796127251,
-            "iss": "did:key:z6MkhGsQ2sfKvzD9z88QsMq6uErMNeNgKDyrZ6nFJ7JK6tAH",
-            "nonce": { "/": { "bytes": "zWSTdPYQiQvQaJuB8Yalkg" } },
+            "aud": "did:key:z6MkhXXkkqRDNsaqDMuZNFQfownanzYCAe1AFT4qeip8bJPy",
+            "cmd": "/test/invoke",
+            "exp": 1796128102,
+            "iss": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf",
+            "nonce": {
+              "/": {
+                "bytes": "/MHdvTZjsEkGAqOr942opg"
+              }
+            },
             "pol": [],
-            "sub": "did:key:z6MkhGsQ2sfKvzD9z88QsMq6uErMNeNgKDyrZ6nFJ7JK6tAH"
+            "sub": "did:key:z6Mkg7na84wLU85JqTB3JaZv4rR3MTjUKdCHA8Vzr5f3qcUf"
           }
         }
       ]
     ],
     "proof": [],
-    "recorded_at": 1796127221507672000,
-    "revoke": { "/": "bafyreihfp2fbrxyclmuoghejsyqxouptf77zcwgi5qnazl73bws5w3jzha" }
+    "recorded_at": 1796128072460820000,
+    "revoke": {
+      "/": "bafyreidmcmyv2zm5kelcka3deukonvzscaln55d67dtilogwz53v4wumwe"
+    }
   }
 ]
 ```
