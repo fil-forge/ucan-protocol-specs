@@ -36,6 +36,10 @@ A revocation record associates a revoked delegation with the `/ucan/revoke` invo
 
 A record's `recorded_at` field is the time the record was recorded by the revocation service — not necessarily the time the revocation was issued.
 
+A delegation has at most one record. A revocation of a delegation that already has one leaves the stored record unchanged.
+
+The revocation service MAY remove a record once the revoked delegation has expired, keeping it for an allowance for clock skew past the expiry. An expired delegation is refused whether or not it was revoked, so its record no longer changes any decision. A record of a delegation that never expires MUST be kept. A removed record is not found by [Get Revocation], and a [Revocation Firehose] stream that had not yet reached it skips it.
+
 ### Authority
 
 A revocation's authority is the [principal] whose authority revokes the delegation: the subject of the `/ucan/revoke` invocation. A revocation applies only to a proof chain in which its authority issued the revoked delegation or a delegation above it. The same delegation can appear in chains that the authority is not part of, for example a delegation with no subject, and in those chains the revocation does not apply.
@@ -67,14 +71,19 @@ type RevokeArguments struct {
 
 </details>
 
-The delegations linked from `path` MUST be transmitted in the request [container][UCAN container]. The revocation service MUST verify that:
+The revoked delegation and the delegations linked from `path` MUST be transmitted in the request [container][UCAN container].
+
+The revocation service MUST refuse a revocation whose subject differs from its issuer. It does not accept a revocation issued under a `/ucan/revoke` delegation.
+
+When the invocation issuer issued the revoked delegation, `path` MAY be empty. The service then MUST verify that the revoked delegation is valid, and stores the revoked delegation alone as the path witness.
+
+Otherwise the service MUST verify that:
 
 1. Every delegation linked from `path` is present in the request container.
 2. The final element of `path` is the revoked delegation (`revoke`).
 3. The root delegation of `path` is self-issued (its subject equals its issuer), each subsequent delegation's issuer matches the previous delegation's audience, and every delegation shares the root's subject (or has no subject).
 4. Every delegation in `path` is valid.
 5. The invocation issuer is an issuer of one of the delegations in `path`.
-6. The invocation subject equals its issuer. The service does not accept a revocation issued under a `/ucan/revoke` delegation.
 
 The path witness limits who can publish a revocation, so that a principal outside every chain cannot fill the service with records. It does not decide where the revocation applies: a forged self-issued root can put any principal at the top of a path. A [verifier] applies a revocation only to chains its [authority] is in.
 
@@ -88,7 +97,7 @@ If verification succeeds the service MUST persist a [revocation record] and make
 GET /revocation/{cid}
 ```
 
-Retrieves the most recent [revocation record] for a delegation. `{cid}` is the string encoded CID of the delegation to check.
+Retrieves the [revocation record] for a delegation. `{cid}` is the string encoded CID of the delegation to check.
 
 If a revocation exists for the delegation, the service MUST respond with HTTP status `200` and a [DAG-JSON] encoded [revocation record] body with `Content-Type: application/vnd.ipld.dag-json`. Since revocations are permanent, successful responses MAY be served with a long-lived, immutable cache policy (e.g. `Cache-Control: public, max-age=31536000, immutable`).
 
@@ -138,23 +147,41 @@ The `path` and `cause` fields carry the complete DAG-CBOR encoded [envelope][UCA
 
 ## Revocation Firehose
 
+A [Server-Sent Events][SSE] stream of compact [revocation record]s, allowing a [verifier] to maintain a local revocation set without polling.
+
+Every record in the stream has a cursor, its position in the stream: a decimal number, unsigned and within the range of a 64-bit integer, that is greater for each record that reaches the stream. A cursor means something only to the service that issued it. `0` is the position before every record.
+
+### Stream Head
+
 ```
-GET /revocations/{from}
+GET /revocations/head
 ```
 
-A [Server-Sent Events][SSE] stream of compact [revocation record]s, allowing a [verifier] to maintain a local revocation set without polling. `{from}` is either `0`, to stream all stored records, or a valid [RFC3339] timestamp cursor, to stream records recorded at or after that time. The cursor is inclusive so that a consumer resuming from the `recorded_at` of the last record it received does not miss records sharing that time.
+The service MUST respond with HTTP status `200` and the cursor at the head of the stream as plain text: the cursor of the last record to reach the stream, or `0` when none has. The response MUST NOT be cached (`Cache-Control: no-store`). A [verifier] can store the head as the position to start from before any record arrives.
 
-The service MUST respond with `Content-Type: text/event-stream` and `Cache-Control: no-cache`. The stream MUST first deliver stored records matching the cursor, then remain open and deliver new records as they arrive.
+### Stream After
 
-If `{from}` is neither `0` nor a valid RFC3339 timestamp, the service MUST respond with HTTP status `400`.
+```
+GET /revocations/after/{cursor}
+```
+
+Streams the records after `{cursor}`, in cursor order. `{cursor}` is either a cursor the service issued, `0` to stream every stored record, or the literal string `now` for the head of the stream when the request arrives. The stream MUST first deliver the stored records after the cursor, then remain open and deliver new records as they arrive. A record reaches the stream only once no record can be added ahead of it, so a stream after the cursor of the last record another stream delivered misses nothing.
+
+If the request has a `Last-Event-ID` header holding a cursor, the stream MUST resume after that cursor instead of `{cursor}`. This is the header an SSE client sends when it reconnects. A `Last-Event-ID` that does not hold a cursor is ignored.
+
+The service MUST respond with HTTP status `400` if `{cursor}` is neither `now` nor a cursor, and with HTTP status `409` if `{cursor}` or `Last-Event-ID` is ahead of the head of the stream. Every cursor the service issues is at or before its head, so a cursor ahead of it came from elsewhere, for example a database restored from an older backup, and streaming after it would skip records.
+
+The service MUST respond with `Content-Type: text/event-stream` and `Cache-Control: no-cache`, and MUST send the response headers at once, even when no record is due. For `now`, it MUST send an event holding only an `id`, the head cursor, with the headers. That event sets the client's last event ID without dispatching anything, so a client that reconnects before the first record resumes from the head it was given.
+
+While no record arrives, the service SHOULD send an SSE comment line (`: keep-alive`) at intervals short enough that idle connections are not closed on the way to the client, for example every 30 seconds. SSE clients ignore comments.
 
 Each revocation is delivered as an event with:
 
-- `id` — the CID of the revocation invocation (the record's `cause`).
+- `id` — the record's cursor.
 - `event` — the literal string `revocation`.
 - `data` — a compact [DAG-JSON] encoded record, per the schema below.
 
-Consumers SHOULD use the `recorded_at` of the last received record as the cursor when reconnecting. Because the cursor is inclusive, records recorded at exactly that time are delivered again; consumers MUST tolerate this re-delivery, for example by deduplicating on the event `id` or applying revocations idempotently.
+Consumers SHOULD store the `id` of the last event they applied and resume after it. Consumers SHOULD apply revocations idempotently, since a consumer that stores its position after applying a record receives that record again if it stops in between.
 
 If the service encounters an error while streaming it SHOULD emit a final event with `event` set to the literal string `error` and `data` set to a JSON object with an `error` message field, then end the stream.
 
@@ -189,8 +216,14 @@ The compact record carries links and the revocation's [authority], which is enou
 
 ### Firehose Example
 
+A stream requested with `GET /revocations/after/now` when the head is at `41`, which then receives one revocation:
+
 ```txt
-id: bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm
+id: 41
+
+: keep-alive
+
+id: 42
 event: revocation
 data: {"revoke":{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"},"path":[{"/":"bafyreiehytyi4q3t2amvf2abdlt5xnnqtaqkknf6yxhre4klpjnejlnsc4"}],"cause":{"/":"bafyreif5fzax7oygfafacvxq2ndhtkshz2av5m42hqeixea7giirdxe5dm"},"authority":"did:key:zAlice","recorded_at":"2026-07-17T09:00:00Z"}
 ```
@@ -212,7 +245,6 @@ Revocations are permanent: a revocation cannot be un-revoked, and a verifier MAY
 [IPLD Schema]: https://ipld.io/docs/schemas/
 [DAG-JSON]: https://ipld.io/docs/codecs/known/dag-json/
 [SSE]: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
-[RFC3339]: https://www.rfc-editor.org/rfc/rfc3339
 [revocation record]: #revocation-record
 [authority]: #authority
 [verifier]: #roles
