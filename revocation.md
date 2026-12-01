@@ -131,6 +131,16 @@ type Revocation struct {
   proof       [Envelope] # delegations of /ucan/revoke from the authority to the cause's issuer
   recorded_at Int        # seconds since the Unix epoch when the record was recorded
 }
+
+# A UCAN envelope: the signature, and the payload it signs
+type Envelope struct {
+  signature  Bytes      # signature over the DAG-CBOR encoding of sigPayload
+  sigPayload SigPayload
+} representation tuple
+
+# The varsig header under "h", and the token's payload under its type tag,
+# such as "ucan/inv@1.0.0-rc.1" or "ucan/dlg@1.0.0-rc.1"
+type SigPayload {String:Any}
 ```
 
 <details>
