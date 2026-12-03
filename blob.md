@@ -202,9 +202,9 @@ type AddArguments struct {
 	Blob BlobSpec `cborgen:"blob"`
 }
 
-// BlobSpec is encoded as BlobSpecModel. Exactly one of Digest and DigestCode
-// is set.
-type BlobSpecModel struct {
+// BlobSpec names a blob by its digest or by its digest code. Exactly one of
+// Digest and DigestCode is set.
+type BlobSpec struct {
 	Digest     multihash.Multihash `cborgen:"digest,omitempty"`
 	DigestCode *uint64             `cborgen:"digestCode,omitempty"`
 	Size       uint64              `cborgen:"size"`
@@ -218,7 +218,7 @@ type Blob struct {
 
 </details>
 
-Exactly one of `args.blob.digest` or `args.blob.digestCode` MUST be set. A multihash carries its own function code, so a digest needs no `digestCode` alongside it.
+Exactly one of `args.blob.digest` or `args.blob.digestCode` MUST be set. A multihash carries its own function code, so a digest needs no `digestCode` alongside it. This applies to every `BlobSpec` in this specification: an invocation with a `BlobSpec` that sets both fields, or neither, MUST fail _(error name `MalformedArguments`)_.
 
 The `args.blob.digest` field, when set, MUST be a [multihash] digest of the blob payload bytes. The implementation SHOULD support the SHA2-256 algorithm. The implementation MAY support other hashing algorithms in addition.
 
@@ -258,6 +258,7 @@ Invocation MUST fail if any of the following is true:
 
 1. Provided subject space is not [provisioned with a provider].
 1. Provided `blob.size` is outside of supported range.
+1. Provided `blob` sets both `digest` and `digestCode`, or neither _(error name `MalformedArguments`)_.
 1. Provided `blob.digest` is not a valid [multihash].
 1. Provided `blob.digest` [multihash] hashing algorithm is not supported.
 1. Provided `blob.digestCode` is set and the invocation has an empty `nonce` _(error name `MissingNonce`)_.
@@ -660,6 +661,9 @@ Invocation MUST fail if any of the following is true:
 1. The storage node holds no allocation for the blob: the allocation was never made, was rejected, or was removed after it expired _(error name `AllocationNotFound`)_.
 1. Content has not been delivered and the allocation has passed its expiry _(error name `AllocationExpired`)_.
 1. Content has not been delivered and the allocation has not expired.
+1. `args.blob` names no digest, and the container does not carry the [Put Blob] invocation that `_put` awaits and a successful receipt for it.
+1. `args.blob` names no digest, and the [put blob receipt] is not issued by the subject of the [Put Blob] invocation, its signature does not verify, or it reports no digest.
+1. `args.blob` names no digest, and the [Put Blob] invocation's `body` does not match `args.blob`, or its `destination` is not an allocation for `args.space` of this size and digest code.
 1. `args.blob` names no digest, and the digest the storage node computed for the received content differs from the one the [put blob receipt] reports _(error name `BlobDigestMismatch`)_.
 
 Invocation MUST succeed otherwise, including when the allocation has passed its expiry and content has been delivered. Success value MUST be an object with a `site` field set to the link of the [location commitment] invocation and a `pdp` field set to an [await][promise] on the result of a [`/pdp/accept`][PDP accept] task.
