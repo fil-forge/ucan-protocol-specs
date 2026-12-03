@@ -292,7 +292,6 @@ The following example shows that the consolidation process was successful and re
 ```jsonc
 {
   "iss": "did:web:consolidator.example.com",
-  "aud": "did:web:consolidator.example.com",
   "sub": "did:web:consolidator.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {

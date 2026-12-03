@@ -195,7 +195,6 @@ type PutOK struct{}
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -309,7 +308,6 @@ type UseOK struct{}
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {

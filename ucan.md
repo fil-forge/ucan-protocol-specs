@@ -80,7 +80,7 @@ type Result struct {
 
 ### Receipt Issuer
 
-The receipt MUST be signed by the [executor] of the task it attests to. The issuer, subject and audience of the receipt invocation MUST all be set to the executor DID.
+The receipt MUST be signed by the [executor] of the task it attests to. The issuer and subject of the receipt invocation MUST both be set to the executor DID. The audience MUST be omitted: the [UCAN invocation] spec requires an invocation addressed to its own subject to leave out `aud`, which makes it implicitly the subject. A receipt that sets an audience is invalid.
 
 ### Receipt Ran
 
@@ -122,7 +122,6 @@ An example receipt attesting to the successful execution of an `/http/put` task 
 ```jsonc
 {
   "iss": "did:key:zMh...der",
-  "aud": "did:key:zMh...der",
   "sub": "did:key:zMh...der",
   "cmd": "/ucan/assert/receipt",
   "args": {
