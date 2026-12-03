@@ -222,7 +222,7 @@ Exactly one of `args.blob.digest` or `args.blob.digestCode` MUST be set. A multi
 
 The `args.blob.digest` field, when set, MUST be a [multihash] digest of the blob payload bytes. The implementation SHOULD support the SHA2-256 algorithm. The implementation MAY support other hashing algorithms in addition.
 
-The `args.blob.digestCode` field, when set, MUST be the [multicodec] code of the [multihash] function the digest of the blob is to be computed with as its data is uploaded. It lets a client add a blob before it knows the digest, as described in [Adding a Blob Without Its Digest]. An invocation that sets `args.blob.digestCode` MUST carry a non-empty `nonce`, since two blobs of the same size and digest code would otherwise be the same task.
+The `args.blob.digestCode` field, when set, MUST be the [multicodec] code of the [multihash] function the digest of the blob is to be computed with as its data is uploaded. It lets a client add a blob before it knows the digest, as described in [Adding a Blob Without Its Digest]. A `/blob/add` invocation that sets `args.blob.digestCode` MUST carry a non-empty `nonce`, since two blobs of the same size and digest code would otherwise be the same task. The tasks it causes follow their own nonce rules; in particular, [Accept Blob] keeps its empty `nonce`.
 
 The `args.blob.size` field MUST be set to the number of bytes in the blob content.
 
@@ -302,7 +302,6 @@ Shows an example receipt for the above `/blob/add` invocation. A [receipt] is it
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -883,7 +882,6 @@ An example receipt for the above `/blob/list` invocation:
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -1327,7 +1325,6 @@ The gateway sends a `PUT` of exactly 2,097,152 bytes to the allocated address, h
 ```jsonc
 {
   "iss": "did:key:zAdd...der",
-  "aud": "did:key:zAdd...der",
   "sub": "did:key:zAdd...der",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -1350,7 +1347,6 @@ The upload service invokes [Accept Blob] with this receipt in the container. If 
 ```jsonc
 {
   "iss": "did:web:storage-node.example.com",
-  "aud": "did:web:storage-node.example.com",
   "sub": "did:web:storage-node.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
