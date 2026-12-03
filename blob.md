@@ -61,7 +61,7 @@ Within a space, a blob is in one of two states:
 - **Allocated** — storage reserved but the blob not yet committed: after [Allocate Blob] and before [Accept Blob]. Content may have been uploaded via HTTP `PUT` without having been accepted yet. An allocated blob is abandoned with [Abort Blob], and the allocation expires if the blob is never accepted.
 - **Accepted** — content delivered, verified and registered to the space: after [Accept Blob]. An accepted blob is removed with [Remove Blob].
 
-Storage nodes track allocations and acceptances per `(digest, space)` pair. Removal releases only a single space's claim — the blob bytes are physically deleted only once no space holds any claim on the digest, allowing safe content-addressed deduplication across spaces.
+A storage node identifies each allocation by the link of the [Allocate Blob] task that created it, and tracks claims on content per `(digest, space)` pair. An allocation made [without a digest][adding a blob without its digest] makes a claim on `(digest, space)` only once its data has been received and its digest computed. Removal releases only a single space's claim — the blob bytes are physically deleted only once no space holds any claim on the digest, allowing safe content-addressed deduplication across spaces.
 
 ### UCAN Primitives
 
@@ -177,7 +177,15 @@ AcceptOK -- site --> Site
 
 ```ipldsch
 type AddArguments struct {
-  blob Blob # blob to store
+  blob BlobSpec # blob to store
+}
+
+# A blob named by its digest, or by the code of the multihash function its
+# digest is to be computed with. Exactly one of digest and digestCode is set.
+type BlobSpec struct {
+  digest     optional Bytes # multihash digest of the blob payload
+  digestCode optional Int   # multicodec code of the multihash function
+  size       Int            # number of bytes in the blob
 }
 
 type Blob struct {
@@ -191,7 +199,15 @@ type Blob struct {
 
 ```go
 type AddArguments struct {
-	Blob Blob `cborgen:"blob"`
+	Blob BlobSpec `cborgen:"blob"`
+}
+
+// BlobSpec is encoded as BlobSpecModel. Exactly one of Digest and DigestCode
+// is set.
+type BlobSpecModel struct {
+	Digest     multihash.Multihash `cborgen:"digest,omitempty"`
+	DigestCode *uint64             `cborgen:"digestCode,omitempty"`
+	Size       uint64              `cborgen:"size"`
 }
 
 type Blob struct {
@@ -202,7 +218,11 @@ type Blob struct {
 
 </details>
 
-The `args.blob.digest` field MUST be a [multihash] digest of the blob payload bytes. The implementation SHOULD support the SHA2-256 algorithm. The implementation MAY support other hashing algorithms in addition.
+Exactly one of `args.blob.digest` or `args.blob.digestCode` MUST be set. A multihash carries its own function code, so a digest needs no `digestCode` alongside it.
+
+The `args.blob.digest` field, when set, MUST be a [multihash] digest of the blob payload bytes. The implementation SHOULD support the SHA2-256 algorithm. The implementation MAY support other hashing algorithms in addition.
+
+The `args.blob.digestCode` field, when set, MUST be the [multicodec] code of the [multihash] function the digest of the blob is to be computed with as its data is uploaded. It lets a client add a blob before it knows the digest, as described in [Adding a Blob Without Its Digest]. An invocation that sets `args.blob.digestCode` MUST carry a non-empty `nonce`, since two blobs of the same size and digest code would otherwise be the same task.
 
 The `args.blob.size` field MUST be set to the number of bytes in the blob content.
 
@@ -240,9 +260,15 @@ Invocation MUST fail if any of the following is true:
 1. Provided `blob.size` is outside of supported range.
 1. Provided `blob.digest` is not a valid [multihash].
 1. Provided `blob.digest` [multihash] hashing algorithm is not supported.
+1. Provided `blob.digestCode` is set and the invocation has an empty `nonce` _(error name `MissingNonce`)_.
+1. Provided `blob.digestCode` is set and the executor does not support adding a blob by digest code, or no storage node supports that digest code _(error name `UnsupportedDigestCode`)_. A client that receives this failure can compute the digest and add the blob with it instead.
 1. No storage node is available to allocate the blob on _(error name `CandidateUnavailable`)_.
 
+An executor that supports adding a blob by digest code MUST support SHA2-256 (`0x12`).
+
 Invocation MUST succeed if none of the above is true. Success value MUST be an object with a `site` field set to an [await][promise] on the result of the task that produces a [location commitment].
+
+An executor MUST answer a repeated `/blob/add` task that sets `blob.digestCode` with the result of its first execution, including the same promised tasks. A second allocation for the same task would share its [Put Blob] subject with the first.
 
 #### Add Blob Receipt Schema
 
@@ -323,9 +349,9 @@ The storage node is the subject of this capability: a storage node delegates it 
 
 ```ipldsch
 type AllocateArguments struct {
-  space String # DID of the space the allocation is made for
-  blob  Blob
-  cause Link   # /blob/add task that caused the allocation
+  space String   # DID of the space the allocation is made for
+  blob  BlobSpec
+  cause Link     # /blob/add task that caused the allocation
 }
 ```
 
@@ -334,9 +360,9 @@ type AllocateArguments struct {
 
 ```go
 type AllocateArguments struct {
-	Space did.DID `cborgen:"space"`
-	Blob  Blob    `cborgen:"blob"`
-	Cause cid.Cid `cborgen:"cause"`
+	Space did.DID  `cborgen:"space"`
+	Blob  BlobSpec `cborgen:"blob"`
+	Cause cid.Cid  `cborgen:"cause"`
 }
 ```
 
@@ -344,7 +370,7 @@ type AllocateArguments struct {
 
 The `args.space` field MUST be set to the [DID] of the user space where allocation takes place.
 
-The `args.blob` field MUST be set to the `Blob` the space is allocated for.
+The `args.blob` field MUST be set to the `blob` of the [Add Blob] task that caused the allocation: its digest when that task named one, otherwise its digest code.
 
 The `args.cause` field MUST be set to the [task][UCAN task] link of the [Add Blob] task that caused the allocation.
 
@@ -377,6 +403,8 @@ The `args.cause` field MUST be set to the [task][UCAN task] link of the [Add Blo
 ### Allocate Blob Receipt
 
 Allocation MUST fail if the invocation subject is not the storage node itself. Allocation MUST fail if `blob.size` exceeds the maximum blob size supported by the storage node _(error name `BlobSizeLimitExceeded`)_. Implementations SHOULD support blobs of at least 256MiB (268,435,456 bytes).
+
+Allocation MUST fail if `blob.digestCode` is set and the storage node does not support that digest code _(error name `UnsupportedDigestCode`)_. A storage node that supports allocation by digest code MUST support SHA2-256 (`0x12`). The upload service SHOULD then try another storage node rather than fail the [Add Blob] invocation.
 
 #### Allocate Blob Receipt Schema
 
@@ -423,11 +451,13 @@ The `out.ok.size` MUST be set to the number of bytes that were allocated for the
 
 The optional `out.ok.address` SHOULD be omitted when content for the allocated blob is already available on site. Otherwise it MUST be set to the `BlobAddress` that can receive the blob content.
 
+When `args.blob` names no digest, the storage node cannot tell whether it already holds the content: `out.ok.size` MUST equal `args.blob.size` and `out.ok.address` MUST be set, so the data is always uploaded.
+
 The `url` of the `BlobAddress` MUST be an HTTP(S) location that can receive blob content via HTTP `PUT` request, as long as HTTP headers from the optional `headers` dictionary are set on the request.
 
 The `expires` of the `BlobAddress` MUST be set to the Unix timestamp (in seconds precision) after which the address is no longer expected to accept the blob content.
 
-It is RECOMMENDED that the issued `BlobAddress` only accept a `PUT` payload that matches the requested `blob`, both content [multihash] and size.
+It is RECOMMENDED that the issued `BlobAddress` only accept a `PUT` payload that matches the requested `blob`, both content [multihash] and size. When `args.blob` names no digest, the address MUST reject a `PUT` whose body length differs from `args.blob.size`, and the storage node MUST compute the digest of the body with the function `args.blob.digestCode` names as it receives it, and record that digest against the allocation.
 
 > ℹ️ If enforcing the above recommendation is not possible, implementation MUST enforce it in the [Accept Blob] invocation.
 
@@ -443,7 +473,7 @@ The agent that invoked the [add blob] capability is expected to perform this tas
 
 ```ipldsch
 type PutArguments struct {
-  body        Blob    # content of the request body
+  body        BlobSpec # content of the request body
   destination AwaitOK # promise of the /blob/allocate task result
 }
 
@@ -463,8 +493,8 @@ type KeyArchive struct {
 
 ```go
 type PutArguments struct {
-	Body        Blob            `cborgen:"body"`
-	Destination AwaitOK `cborgen:"destination"`
+	Body        BlobSpec `cborgen:"body"`
+	Destination AwaitOK  `cborgen:"destination"`
 }
 ```
 
@@ -472,13 +502,15 @@ type PutArguments struct {
 
 The subject SHOULD be a [`did:key`] corresponding to the [Ed25519] private key whose seed is the last 32 bytes of the blob [multihash]. The invocation issuer, audience and subject are all this derived principal, meaning any agent in possession of the blob (or its multihash) is able to derive the key and issue a valid receipt for the task.
 
+When `args.body` names no digest, the subject MUST instead be the [`did:key`] of the [Ed25519] key whose seed is the last 32 bytes of the multihash of the [Add Blob] task link. Any agent that holds the task link can derive the key; the `nonce` the [Add Blob] task carries makes it unique to the upload.
+
 The invocation `meta` field MUST contain a `keys` object with an `id` field set to the [`did:key`] of the subject and a `keys` field, an object mapping the subject [`did:key`] to the corresponding private key bytes. Key bytes are [multicodec] tagged (varint `0x1300` for an Ed25519 private key, followed by the 32 byte seed).
 
-> ⚠️ The embedded private key is deterministically derived from the blob multihash and is therefore knowable by anyone in possession of the blob or its digest. It is a public, single-purpose token — its only function is allowing the uploading agent to sign the receipt for this specific task. It MUST NOT be treated as a secret, MUST NOT be granted any other authority, and MUST NOT be reused for any other purpose.
+> ⚠️ The embedded private key is deterministically derived from the blob multihash, or the [Add Blob] task link, and is therefore knowable by anyone in possession of the blob, its digest or that task link. It is a public, single-purpose token — its only function is allowing the uploading agent to sign the receipt for this specific task. It MUST NOT be treated as a secret, MUST NOT be granted any other authority, and MUST NOT be reused for any other purpose.
 
 The `destination` argument MUST be set to an [await][promise] on the result of the [Allocate Blob] task. It resolves to the `BlobAddress` — the request MUST be sent to the address `url` with the address `headers` (if any) set on the request.
 
-The `body` argument MUST be an object with `digest` and `size` fields describing the content of the request body.
+The `body` argument MUST be set to the `blob` of the [Allocate Blob] task: its `digest` or `digestCode`, and its `size`, describe the content of the request body.
 
 #### Put Blob Invocation Example
 
@@ -530,17 +562,31 @@ type PutResult union {
   | Error "error"
 } representation keyed
 
-type PutOK struct {}
+type PutOK struct {
+  blob optional PutBlob
+}
+
+type PutBlob struct {
+  digest Bytes # multihash digest the sender computed as it sent the data
+}
 ```
 
 <details>
 <summary>Go syntax</summary>
 
 ```go
-type PutOK struct{}
+type PutOK struct {
+	Blob *PutBlob `cborgen:"blob,omitempty"`
+}
+
+type PutBlob struct {
+	Digest multihash.Multihash `cborgen:"digest"`
+}
 ```
 
 </details>
+
+When `args.body` names no digest, `out.ok.blob` MUST be set, and `out.ok.blob.digest` MUST be the digest the sender computed, with the function `args.body.digestCode` names, as it sent the data. The upload service does not invoke [Accept Blob] for a receipt that reports no digest, or a digest of another function. Otherwise `out.ok.blob` MAY be omitted.
 
 ## Accept Blob
 
@@ -560,8 +606,8 @@ The [Accept Blob] task MUST be invoked without a `nonce` _(zero length byte arra
 
 ```ipldsch
 type AcceptArguments struct {
-  space String # DID of the space the blob was added to
-  blob  Blob
+  space String   # DID of the space the blob was added to
+  blob  BlobSpec
   put   AwaitOK (rename "_put") # promise of the /http/put task result
 }
 ```
@@ -571,13 +617,17 @@ type AcceptArguments struct {
 
 ```go
 type AcceptArguments struct {
-	Space did.DID         `cborgen:"space"`
-	Blob  Blob            `cborgen:"blob"`
-	Put   AwaitOK `cborgen:"_put"`
+	Space did.DID  `cborgen:"space"`
+	Blob  BlobSpec `cborgen:"blob"`
+	Put   AwaitOK  `cborgen:"_put"`
 }
 ```
 
 </details>
+
+The `args.blob` field MUST be set to the `blob` of the [Allocate Blob] task.
+
+When `args.blob` names no digest, the digest is taken from the result the `_put` promise resolves to: `out.ok.blob.digest` of the [put blob receipt]. The [Put Blob] invocation and its receipt MUST be transmitted in the [container][UCAN container] with the accept blob invocation. The storage node MUST check that the receipt is issued by the subject of the [Put Blob] invocation, and that the put was made to an allocation for this space, size and digest code.
 
 #### Accept Blob Invocation Example
 
@@ -610,6 +660,7 @@ Invocation MUST fail if any of the following is true:
 1. The storage node holds no allocation for the blob: the allocation was never made, was rejected, or was removed after it expired _(error name `AllocationNotFound`)_.
 1. Content has not been delivered and the allocation has passed its expiry _(error name `AllocationExpired`)_.
 1. Content has not been delivered and the allocation has not expired.
+1. `args.blob` names no digest, and the digest the storage node computed for the received content differs from the one the [put blob receipt] reports _(error name `BlobDigestMismatch`)_.
 
 Invocation MUST succeed otherwise, including when the allocation has passed its expiry and content has been delivered. Success value MUST be an object with a `site` field set to the link of the [location commitment] invocation and a `pdp` field set to an [await][promise] on the result of a [`/pdp/accept`][PDP accept] task.
 
@@ -1024,7 +1075,7 @@ type ReleaseOK struct{}
 
 ## Abort Blob
 
-An authorized agent MAY invoke the `/blob/abort` capability on the [space] subject to abandon an in-flight upload — an [allocated][blob lifecycle] blob that was added but never accepted.
+An authorized agent MAY invoke the `/blob/abort` capability on the [space] subject to abandon an in-flight upload — an [allocated][blob lifecycle] blob that was added but never accepted. The upload is identified by the [Add Blob] task that started it, so an upload made [without a digest][adding a blob without its digest] can be aborted before its digest is known.
 
 ### Abort Blob Invocation
 
@@ -1032,8 +1083,7 @@ An authorized agent MAY invoke the `/blob/abort` capability on the [space] subje
 
 ```ipldsch
 type AbortArguments struct {
-  digest Bytes # multihash digest of the blob to abort
-  cause  Link  # /blob/add task the upload originated from
+  add Link # /blob/add task that started the upload
 }
 ```
 
@@ -1042,16 +1092,13 @@ type AbortArguments struct {
 
 ```go
 type AbortArguments struct {
-	Digest multihash.Multihash `cborgen:"digest"`
-	Cause  cid.Cid             `cborgen:"cause"`
+	Add cid.Cid `cborgen:"add"`
 }
 ```
 
 </details>
 
-The `args.digest` field MUST be a [multihash] digest of the blob payload bytes.
-
-The `args.cause` field MUST be set to the [task][UCAN task] link of the [Add Blob] task the upload originated from. It is REQUIRED: an allocated blob has no registration to look the storage node up by, so the upload service recovers it from the linked task — the [Add Blob] receipt awaits the [Accept Blob] task, whose subject is the storage node holding the allocation.
+The `args.add` field MUST be set to the [task][UCAN task] link of the [Add Blob] task that started the upload. An allocated blob has no registration to look the storage node up by, so the upload service recovers the storage node and the [Allocate Blob] task from the linked task's receipt chain: the [Add Blob] receipt awaits the [Accept Blob] task, whose subject is the storage node, and the [Put Blob] task that [Accept Blob] awaits names the [Allocate Blob] task as its destination.
 
 #### Abort Blob Invocation Example
 
@@ -1064,10 +1111,8 @@ Shown invocation example illustrates Alice abandoning an upload to their space:
   "sub": "did:key:zAliceSpace",
   "cmd": "/blob/abort",
   "args": {
-    // multihash of the blob as byte array
-    "digest": { "/": { "bytes": "mEi...sfKg" } },
-    // the /blob/add task the upload originated from
-    "cause": { "/": "bafy..add" }
+    // the /blob/add task that started the upload
+    "add": { "/": "bafy..add" }
   },
   "prf": [{ "/": "bafy..dlgAliceSpace" }],
   "nonce": { "/": { "bytes": "YWJvcnQ" } },
@@ -1077,11 +1122,14 @@ Shown invocation example illustrates Alice abandoning an upload to their space:
 
 ### Abort Blob Receipt
 
-Invocation MUST fail if `args.cause` is missing or does not link to an [Add Blob] task _(error name `MissingCause`)_. Invocation MUST fail if the space has already accepted the blob _(error name `BlobAccepted`, surfaced from [Reject Blob])_ — an accepted blob is removed with [Remove Blob] instead.
+Invocation MUST fail if any of the following is true:
 
-Executing the invocation, the upload service MUST invoke [Reject Blob] on the storage node recovered from the `args.cause` task. No other upload service state changes: an allocated blob is not registered, since registration only happens at acceptance.
+1. `args.add` is missing, does not link to an [Add Blob] task the upload service knows, or links to one whose subject is not the subject of the abort _(error name `MissingCause`)_. The last check stops a space from aborting another space's upload, since [Reject Blob] does not carry the space.
+1. The storage node has accepted the blob through this allocation _(error name `BlobAccepted`, surfaced from [Reject Blob])_. An accepted blob is removed with [Remove Blob] instead.
 
-Abort MUST be idempotent: aborting a blob that is unknown or already rejected MUST succeed.
+Executing the invocation, the upload service MUST invoke [Reject Blob] on the recovered storage node, naming the recovered [Allocate Blob] task. No other upload service state changes: an allocated blob is not registered, since registration only happens at acceptance.
+
+Abort MUST be idempotent: aborting an upload that is unknown to the storage node or already rejected MUST succeed.
 
 #### Abort Blob Receipt Schema
 
@@ -1105,9 +1153,9 @@ type AbortOK struct{}
 
 ## Reject Blob
 
-The upload service MAY invoke the `/blob/reject` capability on a storage node subject to drop a space's [allocation][blob lifecycle] for a blob that was never accepted. It is the translation of an [Abort Blob] invocation to the storage node holding the allocation.
+The upload service MAY invoke the `/blob/reject` capability on a storage node subject to drop an [allocation][blob lifecycle] for a blob that was never accepted. It is the translation of an [Abort Blob] invocation to the storage node holding the allocation.
 
-The storage node is the subject of this capability: a storage node delegates it to the upload service when it joins the network. The space whose allocation is dropped travels in the arguments.
+The storage node is the subject of this capability: a storage node delegates it to the upload service when it joins the network. The allocation is named by the [Allocate Blob] task that made it, and records the space and blob it is for.
 
 ### Reject Blob Invocation
 
@@ -1115,8 +1163,7 @@ The storage node is the subject of this capability: a storage node delegates it 
 
 ```ipldsch
 type RejectArguments struct {
-  space  String # DID of the space whose allocation is dropped
-  digest Bytes  # multihash digest of the blob to reject
+  allocation Link # /blob/allocate task whose allocation is dropped
 }
 ```
 
@@ -1125,16 +1172,13 @@ type RejectArguments struct {
 
 ```go
 type RejectArguments struct {
-	Space  did.DID             `cborgen:"space"`
-	Digest multihash.Multihash `cborgen:"digest"`
+	Allocation cid.Cid `cborgen:"allocation"`
 }
 ```
 
 </details>
 
-The `args.space` field MUST be set to the [DID] of the space whose allocation is dropped.
-
-The `args.digest` field MUST be a [multihash] digest of the blob payload bytes.
+The `args.allocation` field MUST be set to the [task][UCAN task] link of the [Allocate Blob] task whose allocation is dropped.
 
 #### Reject Blob Invocation Example
 
@@ -1145,10 +1189,8 @@ The `args.digest` field MUST be a [multihash] digest of the blob payload bytes.
   "sub": "did:web:storage-node.example.com",
   "cmd": "/blob/reject",
   "args": {
-    // space whose allocation is dropped
-    "space": "did:key:zAliceSpace",
-    // multihash of the blob as byte array
-    "digest": { "/": { "bytes": "mEi...sfKg" } }
+    // the /blob/allocate task whose allocation is dropped
+    "allocation": { "/": "bafy..alloc" }
   },
   "prf": [{ "/": "bafy..dlgStorageNode" }],
   "nonce": { "/": { "bytes": "cmVqZWN0" } },
@@ -1158,11 +1200,11 @@ The `args.digest` field MUST be a [multihash] digest of the blob payload bytes.
 
 ### Reject Blob Receipt
 
-Invocation MUST fail if `args.space` has accepted the blob _(error name `BlobAccepted`)_ — an accepted blob is released with [Release Blob] instead. The guard is scoped to the invoking space: another space's acceptance of the same digest MUST NOT block the rejection, since that space still claims the bytes and will release them separately.
+Invocation MUST fail if the named allocation was itself accepted _(error name `BlobAccepted`)_ — an accepted blob is released with [Release Blob] instead. The guard is scoped to the allocation: an acceptance of the same digest through another allocation, by the same space or another, MUST NOT block the rejection, since otherwise one upload's acceptance would strand another upload's allocation until it expired.
 
-The storage node MUST drop the space's allocation for the blob. Received bytes MAY be deleted once no space holds an allocation or acceptance for the digest, subject to the same asynchronous deletion safeguards as [Release Blob].
+The storage node MUST drop the named allocation and only that one. If a later [Allocate Blob] of the same digest in the same space has replaced it, the storage node MUST leave the later allocation in place. Received bytes MAY be deleted once no space holds an allocation or acceptance for the digest, subject to the same asynchronous deletion safeguards as [Release Blob]. Data received for an allocation [without a digest][adding a blob without its digest] that never makes a claim on a digest MAY be deleted at once.
 
-Reject MUST be idempotent: rejecting a blob the space holds no allocation for MUST succeed.
+Reject MUST be idempotent: rejecting an unknown or already-rejected allocation MUST succeed.
 
 #### Reject Blob Receipt Schema
 
@@ -1184,6 +1226,150 @@ type RejectOK struct{}
 
 </details>
 
+# Adding a Blob Without Its Digest
+
+A client that knows the size of a blob but not its digest MAY add it by naming only the hash function, in `blob.digestCode`. This lets a proxy, such as an S3 gateway, stream data to a storage node as it arrives instead of storing the whole blob to hash it first. The client and the storage node each compute the digest as the data passes, and [Accept Blob] succeeds only if the two match.
+
+The flow is the one shown in the [Add Blob Diagram], with these differences:
+
+1. The [Add Blob] task carries a `nonce`, and its link identifies the upload: the [Put Blob] subject is derived from it.
+1. The [Allocate Blob] receipt always carries an address, and the storage node hashes the body of the `PUT` as it receives it.
+1. The [put blob receipt] reports the digest the client computed while sending.
+1. The [Accept Blob] invocation takes its digest from that receipt, which travels with it, and fails with `BlobDigestMismatch` if the storage node computed a different one.
+
+The [location commitment] names the agreed digest. A client MUST record it, since [Remove Blob] identifies an accepted blob by its digest. An upload is abandoned with [Abort Blob] before or after its data is sent.
+
+When the agreed digest matches content the storage node already holds, the newly received copy is a duplicate, and the storage node MAY delete it once the blob is accepted.
+
+## Example
+
+An S3 gateway adds a 2MiB blob to Alice's space without knowing its digest. The digest code `18` (`0x12`) is SHA2-256.
+
+```jsonc
+{ // "/": "bafy..add"
+  "iss": "did:web:s3.example.com",
+  "aud": "did:web:upload.example.com",
+  "sub": "did:key:zAliceSpace",
+  "cmd": "/blob/add",
+  "args": {
+    "blob": {
+      // multihash function code for the digest to come (sha2-256)
+      "digestCode": 18,
+      "size": 2097152
+    }
+  },
+  "prf": [{ "/": "bafy..dlgAliceSpace" }],
+  // required when the blob names no digest
+  "nonce": { "/": { "bytes": "dHJhaWxlcg" } },
+  "exp": 1735689600
+}
+```
+
+The upload service allocates on a storage node that supports the digest code. The [Put Blob] task it returns names the digest code, and its subject is derived from the [Add Blob] task link:
+
+```jsonc
+{ // "/": "bafy..put"
+  // Ed25519 key derived from the /blob/add task link
+  "iss": "did:key:zAdd...der",
+  "aud": "did:key:zAdd...der",
+  "sub": "did:key:zAdd...der",
+  "cmd": "/http/put",
+  "args": {
+    "body": {
+      "digestCode": 18,
+      "size": 2097152
+    },
+    "destination": { "await/ok": { "/": "bafy..alloc" } }
+  },
+  "meta": {
+    "keys": {
+      "id": "did:key:zAdd...der",
+      "keys": {
+        "did:key:zAdd...der": { "/": { "bytes": "gCY...priv" } }
+      }
+    }
+  },
+  "prf": [],
+  "nonce": { "/": { "bytes": "cHV0" } },
+  "exp": 1735689600
+}
+```
+
+The [Accept Blob] task names the digest code too, so its link can still be derived from its arguments:
+
+```jsonc
+{ // "/": "bafy..accept"
+  "iss": "did:web:upload.example.com",
+  "aud": "did:web:storage-node.example.com",
+  "sub": "did:web:storage-node.example.com",
+  "cmd": "/blob/accept",
+  "args": {
+    "space": "did:key:zAliceSpace",
+    "blob": {
+      "digestCode": 18,
+      "size": 2097152
+    },
+    // resolves to the /http/put result, which carries the digest
+    "_put": { "await/ok": { "/": "bafy..put" } }
+  },
+  "prf": [{ "/": "bafy..dlgStorageNode" }],
+  "nonce": { "/": { "bytes": "" } },
+  "exp": 1735689600
+}
+```
+
+The gateway sends a `PUT` of exactly 2,097,152 bytes to the allocated address, hashing the bytes as it sends them, then issues the [put blob receipt] with the derived key and delivers it with the [UCAN conclusion] capability:
+
+```jsonc
+{
+  "iss": "did:key:zAdd...der",
+  "aud": "did:key:zAdd...der",
+  "sub": "did:key:zAdd...der",
+  "cmd": "/ucan/assert/receipt",
+  "args": {
+    "ran": { "/": "bafy..put" },
+    "out": {
+      "ok": {
+        "blob": {
+          // digest the gateway computed while sending
+          "digest": { "/": { "bytes": "EiC...9xQw" } }
+        }
+      }
+    }
+  },
+  "iat": 1735689560
+}
+```
+
+The upload service invokes [Accept Blob] with this receipt in the container. If the storage node computed the same digest, it issues a [location commitment] for `EiC...9xQw`. If the bytes were corrupted in transit, the digests differ and the accept fails:
+
+```jsonc
+{
+  "iss": "did:web:storage-node.example.com",
+  "aud": "did:web:upload.example.com",
+  "sub": "did:web:storage-node.example.com",
+  "cmd": "/ucan/assert/receipt",
+  "args": {
+    "ran": { "/": "bafy..accept" },
+    "out": {
+      "error": {
+        "name": "BlobDigestMismatch",
+        "message": "received data hashes to EiC...a1Rk, /http/put reports EiC...9xQw"
+      }
+    }
+  },
+  "iat": 1735689570
+}
+```
+
+No location commitment is issued, and the allocation is released when the client aborts the upload or the allocation expires.
+
+## Security Considerations
+
+The storage node commits to the digest it computed from the data it received, and accepts only when that digest matches the one the client reports, so a client cannot obtain a location commitment for data it did not send.
+
+Anyone who holds the [Add Blob] task link can derive the [Put Blob] key and issue a put receipt with another digest. Such a receipt can only make the [Accept Blob] task fail with `BlobDigestMismatch`. It can disrupt that one upload, but cannot make the storage node commit to data it does not hold, as is already true of anyone who holds a blob digest.
+
 [multihash]:https://github.com/multiformats/multihash
 [IPLD Schema]:https://ipld.io/docs/schemas/
 [multicodec]:https://github.com/multiformats/multicodec
@@ -1202,6 +1388,8 @@ type RejectOK struct{}
 [put blob receipt]:#put-blob-receipt
 [Allocate Blob]:#allocate-blob
 [Accept Blob]:#accept-blob
+[Add Blob Diagram]:#add-blob-diagram
+[adding a blob without its digest]:#adding-a-blob-without-its-digest
 [accept blob receipt]:#accept-blob-receipt
 [DID]:https://www.w3.org/TR/did-core/
 [range request]:https://developer.mozilla.org/en-US/docs/Web/HTTP/Range_requests
