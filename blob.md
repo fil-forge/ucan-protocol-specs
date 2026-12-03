@@ -275,7 +275,6 @@ Shows an example receipt for the above `/blob/add` invocation. A [receipt] is it
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -828,7 +827,6 @@ An example receipt for the above `/blob/list` invocation:
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {

@@ -220,7 +220,6 @@ type ReplicateOK struct {
 ```jsonc
 {
   "iss": "did:web:upload.example.com",
-  "aud": "did:web:upload.example.com",
   "sub": "did:web:upload.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -457,7 +456,6 @@ type TransferOK struct {
 ```jsonc
 {
   "iss": "did:web:replica-node.example.com",
-  "aud": "did:web:replica-node.example.com",
   "sub": "did:web:replica-node.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {

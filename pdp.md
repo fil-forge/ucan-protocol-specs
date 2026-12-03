@@ -194,7 +194,6 @@ Shows an example receipt for the above `/pdp/accept` invocation. A [receipt] is 
 ```jsonc
 {
   "iss": "did:web:storage-node.example.com",
-  "aud": "did:web:storage-node.example.com",
   "sub": "did:web:storage-node.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
@@ -324,7 +323,6 @@ An example receipt for the above `/pdp/info` invocation:
 ```jsonc
 {
   "iss": "did:web:storage-node.example.com",
-  "aud": "did:web:storage-node.example.com",
   "sub": "did:web:storage-node.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
