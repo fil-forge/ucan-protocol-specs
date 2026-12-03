@@ -1350,7 +1350,7 @@ The upload service invokes [Accept Blob] with this receipt in the container. If 
 ```jsonc
 {
   "iss": "did:web:storage-node.example.com",
-  "aud": "did:web:upload.example.com",
+  "aud": "did:web:storage-node.example.com",
   "sub": "did:web:storage-node.example.com",
   "cmd": "/ucan/assert/receipt",
   "args": {
