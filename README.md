@@ -18,6 +18,7 @@ This repository contains the specs for the Forge Network UCAN protocol and assoc
 * [Revocation Checking](./revocation.md) - defines a HTTP API for checking UCAN delegations for revocation.
 * [Routing Protocol](./routing.md) — constrains which storage nodes a space's blobs are allocated on, via shared routing policies that spaces reference.
 * [S3 Tenant Management](./s3.md) — how tenants of an S3 compatible gateway are managed, and how S3 style credentials map to UCAN authorizations.
+* [Stripe Protocol](./stripe.md) — allows authorized agents to store a chunk of data as erasure coded pieces, or whole copies, on several storage nodes.
 * [UCAN Extensions](./ucan.md) — protocol extensions to the core `/ucan` namespace that we hope to standardize in the core UCAN specifications.
 * [Upload Protocol](./upload.md) — allows authorized agents to manage the list of top level content entries — "uploads" — in a space.
 

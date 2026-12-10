@@ -990,7 +990,7 @@ type RemoveOK struct{}
 
 ## Release Blob
 
-The upload service MAY invoke the `/blob/release` capability on a storage node subject to drop a space's claim on an [accepted][blob lifecycle] blob. It is the translation of a [Remove Blob] invocation to a storage node holding the blob.
+The upload service MAY invoke the `/blob/release` capability on a storage node subject to drop a space's claim on an [accepted][blob lifecycle] blob. It is the translation of a [Remove Blob] invocation to a storage node holding the blob. The upload service also invokes it for a piece of a stripe, when the space [removes the stripe][Remove Stripe] or the stripe [fails][Accept Stripe] after the storage node accepted the piece.
 
 The storage node is the subject of this capability: a storage node delegates it to the upload service when it joins the network. The space releasing its claim travels in the arguments.
 
@@ -1002,7 +1002,7 @@ The storage node is the subject of this capability: a storage node delegates it 
 type ReleaseArguments struct {
   space  String # DID of the space releasing its claim
   digest Bytes  # multihash digest of the blob
-  cause  Link   # /blob/remove task this release translates
+  cause  Link   # task that justifies the release
 }
 ```
 
@@ -1023,7 +1023,7 @@ The `args.space` field MUST be set to the [DID] of the space releasing its claim
 
 The `args.digest` field MUST be a [multihash] digest of the blob payload bytes.
 
-The `args.cause` field MUST be set to the [task][UCAN task] link of the [Remove Blob] task this release translates. The linked invocation MUST be transmitted in the request [container][UCAN container] — it proves to the storage node that the release originates from the space.
+The `args.cause` field MUST be set to the [task][UCAN task] link of the task that justifies the release: a [Remove Blob], [Remove Stripe] or [Accept Stripe] task. The linked invocation MUST be transmitted in the request [container][UCAN container]. The storage node does not take the upload service's word that the claim is to be dropped, and checks the cause as [Release Blob Causes] describes.
 
 #### Release Blob Invocation Example
 
@@ -1049,7 +1049,7 @@ The `args.cause` field MUST be set to the [task][UCAN task] link of the [Remove 
 
 ### Release Blob Receipt
 
-Invocation MUST fail if the invocation linked from `args.cause` is not present in the request [container][UCAN container] _(error name `UnknownCause`)_. Invocation MUST fail if the linked invocation is not a [Remove Blob] task whose subject equals `args.space` and whose digest equals `args.digest` _(error name `InvalidCause`)_.
+Invocation MUST fail if the invocation linked from `args.cause` is not present in the request [container][UCAN container], or is not a [Remove Blob], [Remove Stripe] or [Accept Stripe] task _(error name `UnknownCause`)_. Invocation MUST fail if the linked invocation fails the checks for its command in [Release Blob Causes] _(error name `InvalidCause`)_.
 
 The storage node MUST drop the space's allocation, acceptance and location claim for the blob. Blob bytes MUST be retained while any other space holds a claim on the digest. Once no claims remain the bytes MAY be deleted. Deletion SHOULD be performed asynchronously, re-verifying that no claims exist — and retiring the blob from the node's [proof of data possession][PDP protocol] dataset — before any destructive step is taken.
 
@@ -1074,6 +1074,24 @@ type ReleaseOK struct{}
 ```
 
 </details>
+
+### Release Blob Causes
+
+A removal by the space travels with its proofs. The storage node MUST check that it is a valid invocation whose subject is `args.space`, with a proof chain rooted at the space, and that it is one of:
+
+- A [Remove Blob] task whose digest equals `args.digest`.
+- A [Remove Stripe] task. A stripe is removed by the link of its [stripe record], which names no digest, so the `meta` field of the release MUST hold the record under the key `record`, as its DAG-CBOR bytes. The storage node MUST check that the link of the record is the `stripe` the removal names, and that the record lists `args.digest` as one of its pieces.
+
+A stripe that failed was never stored, so the space has no removal to issue for it. Its cause is the [Accept Stripe] task that failed. The request [container][UCAN container] MUST also carry the receipt of that task, and the space's [Add Stripe] invocation with its proofs. The storage node MUST check that:
+
+1. The [Accept Stripe] invocation and its receipt are signed by the issuer of the release, and the receipt is a failure.
+1. The `space` in the task's arguments equals `args.space`.
+1. The [Accept Blob] task that made the storage node's claim on `args.digest` for `args.space` is one of those the task's `_accept` names.
+1. The allocation that claim accepted names the [Add Stripe] task as its `cause`, and that invocation is valid, with `args.space` as its subject and a proof chain rooted at the space.
+
+The last two checks tie the release to the space: only a piece allocated for a stripe the space added can be released this way. Both tasks are issued when the stripe is added, and the stripe may fail after they expire. The storage node MUST validate the [Add Stripe] invocation as of the moment before its expiry, and MUST NOT check the expiry of the [Accept Stripe] invocation, whose receipt shows that it ran.
+
+A storage node records, for each claim, the [Accept Blob] task that made it and the allocation it accepted.
 
 ## Abort Blob
 
@@ -1381,6 +1399,7 @@ Anyone who holds the [Add Blob] task link can derive the [Put Blob] key and issu
 [add blob]:#add-blob
 [Remove Blob]:#remove-blob
 [Release Blob]:#release-blob
+[Release Blob Causes]:#release-blob-causes
 [Abort Blob]:#abort-blob
 [Reject Blob]:#reject-blob
 [add blob task container]:#add-blob-promised-tasks
@@ -1400,6 +1419,10 @@ Anyone who holds the [Add Blob] task link can derive the [Put Blob] key and issu
 [receipt]:./ucan.md#receipt
 [provisioned with a provider]:./provider.md
 [PDP protocol]:./pdp.md
+[Add Stripe]:./stripe.md#add-stripe
+[Accept Stripe]:./stripe.md#accept-stripe
+[Remove Stripe]:./stripe.md#remove-stripe
+[stripe record]:./stripe.md#stripe-record
 [PDP accept]:./pdp.md#pdp-accept
 [principal]:https://github.com/ucan-wg/spec#principals
 [UCAN]:https://github.com/ucan-wg/spec

@@ -50,17 +50,23 @@ A policy reference is the association from a space to a routing policy, stored b
 
 ### Candidate
 
-A candidate is a storage node named in a routing policy. Every candidate MUST be a storage node registered with the upload service. A candidate carries a value reserved for per-node properties that influence routing decisions, such as weight; no properties are defined yet.
+A candidate is a storage node named in a routing policy. Every candidate MUST be a storage node registered with the upload service. A candidate carries per-node properties that influence routing decisions.
+
+### Failure Domain
+
+A candidate's `path` names the failure domains the storage node is in, widest first: region, site, enclosure, disk. The policy's manager sets it, so the upload service does not rely on a storage node's own account of where it is. A storage node in two policies MAY have a different path in each.
+
+A policy's `level` is the index into each candidate's `path` of the failure domain that [stripes][stripe placement] are spread across: 2 for the enclosure, 1 for the site. The failure domain of a candidate is its path down to that level, since the name of an enclosure is only unique within its site. A policy without a `level` stores no stripes.
 
 ### Common Types
 
 Schemas in this document are described using [IPLD Schema] notation, accompanied by equivalent Go types whose `cborgen` tags define the wire keys. Failure values follow the `{name, message}` convention of the [receipt] spec.
 
 ```ipldsch
-# Per-node properties of a candidate. Empty: no properties are defined yet.
-# Reserved for future properties that influence routing decisions, such as a
-# per-candidate weight.
-type Candidate struct {}
+# Per-node properties of a candidate.
+type Candidate struct {
+  path optional [String] # failure domains the node is in, widest first
+}
 
 # The candidate set of a routing policy, keyed by storage node DID. Map keys
 # are sorted lexicographically; the map is a set, not a preference order.
@@ -73,7 +79,9 @@ type DID string
 <summary>Go syntax</summary>
 
 ```go
-type Candidate struct{}
+type Candidate struct {
+	Path []string `cborgen:"path,omitempty"`
+}
 
 // CandidateSet encodes on the wire as the bare map.
 type CandidateSet struct {
@@ -120,6 +128,7 @@ A change to a policy's candidates applies to invocations routed after the change
 ```ipldsch
 type PutArguments struct {
   candidates CandidateSet # storage nodes writes may be routed to
+  level      optional Int # index into each path that stripes are spread across
 }
 ```
 
@@ -129,12 +138,15 @@ type PutArguments struct {
 ```go
 type PutArguments struct {
 	Candidates CandidateSet `cborgen:"candidates"`
+	Level      *uint64      `cborgen:"level,omitempty"`
 }
 ```
 
 </details>
 
-The `args.candidates` field MUST contain one or more entries. Every key MUST be the [DID] of a storage node registered with the upload service. The value of each entry MUST be an empty map.
+The `args.candidates` field MUST contain one or more entries. Every key MUST be the [DID] of a storage node registered with the upload service.
+
+The `args.level` field, when set, MUST be the index into each candidate's `path` of the [failure domain] stripes are spread across. Every candidate of a policy that sets a `level` MUST have a `path` with an entry at that index.
 
 #### Put Routing Policy Invocation Example
 
@@ -151,9 +163,11 @@ A policy manager holding the policy's root delegation replaces the candidate set
   "args": {
     // storage nodes writes may be routed to
     "candidates": {
-      "did:web:node1.example.com": {},
-      "did:web:node2.example.com": {}
-    }
+      "did:web:node1.example.com": { "path": ["us-east", "site-1", "enc-0"] },
+      "did:web:node2.example.com": { "path": ["us-east", "site-1", "enc-1"] }
+    },
+    // stripes are spread across enclosures
+    "level": 2
   },
   "prf": [{ "/": "bafy..dlgPolicyManager" }],
   "nonce": { "/": { "bytes": "cm91dGluZw" } },
@@ -167,6 +181,7 @@ Invocation MUST fail if any of the following is true:
 
 1. The candidate set is empty _(error name `InvalidCandidates`)_.
 1. A candidate does not identify a storage node registered with the upload service _(error name `InvalidCandidates`)_.
+1. `args.level` is set and a candidate has no `path`, or a `path` with no entry at that index _(error name `InvalidPath`)_.
 
 Invocation MUST succeed otherwise. The success value is an empty map.
 
@@ -329,6 +344,8 @@ The upload service MAY use any of its normal routing considerations to choose am
 
 An [Add Blob] invocation on a space with no policy reference is routed as if this protocol did not exist.
 
+An [Add Stripe] invocation is placed across the candidates of the space's policy by their failure domains, as the [stripe protocol][stripe placement] specifies. It fails on a space with no policy reference.
+
 ## Replication
 
 How a policy applies to replica placement under the [replication protocol] is undefined. A future revision MAY specify it.
@@ -336,7 +353,10 @@ How a policy applies to replica placement under the [replication protocol] is un
 [Put Routing Policy]:#put-routing-policy
 [Use Routing Policy]:#use-routing-policy
 [Routing]:#routing
+[failure domain]:#failure-domain
 [Add Blob]:./blob.md#add-blob
+[Add Stripe]:./stripe.md#add-stripe
+[stripe placement]:./stripe.md#placement
 [blob protocol]:./blob.md
 [space]:./blob.md#space
 [provisioned with a provider]:./provider.md
