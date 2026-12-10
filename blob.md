@@ -370,9 +370,9 @@ type AllocateArguments struct {
 
 The `args.space` field MUST be set to the [DID] of the user space where allocation takes place.
 
-The `args.blob` field MUST be set to the `blob` of the [Add Blob] task that caused the allocation: its digest when that task named one, otherwise its digest code.
+The `args.blob` field MUST be set to the `blob` of the [Add Blob] task that caused the allocation: its digest when that task named one, otherwise its digest code. For an allocation an [Add Stripe] task caused, it MUST name the digest code of that task and the length of the piece the allocation is for, and no digest.
 
-The `args.cause` field MUST be set to the [task][UCAN task] link of the [Add Blob] task that caused the allocation.
+The `args.cause` field MUST be set to the [task][UCAN task] link of the [Add Blob] or [Add Stripe] task that caused the allocation.
 
 #### Allocate Blob Invocation Example
 
@@ -960,9 +960,11 @@ Shown invocation example illustrates Alice requesting to remove a blob stored on
 
 ### Remove Blob Receipt
 
-Executing the invocation, the upload service MUST recover every storage node holding the blob — including replicas — invoke [Release Blob] on each of them, and deregister the blob from the space last, so that the records needed to recover the storage nodes survive for a retry should forwarding fail.
+Executing the invocation, the upload service MUST recover every storage node holding the blob — including replicas — invoke [Release Blob] on each of them whose claim nothing else in the space relies on, and deregister the blob from the space last, so that the records needed to recover the storage nodes survive for a retry should forwarding fail.
 
 Storage nodes MAY be recovered from the invocation log: the receipt of the [Add Blob] task that registered the blob awaits the [Accept Blob] task, whose subject is the storage node holding the blob.
+
+A storage node keeps one claim for each digest and space, and a piece of one of the space's [stripes][stripe protocol] with the same digest on the same storage node relies on the same claim. The upload service MUST NOT invoke [Release Blob] on such a storage node: the claim stays until the stripe is removed.
 
 Release forwarding is best-effort: a failed [Release Blob] MUST NOT fail the removal. Release is idempotent, so a missed storage node MAY be reconciled by retries or provider hygiene processes.
 
@@ -1423,6 +1425,7 @@ Anyone who holds the [Add Blob] task link can derive the [Put Blob] key and issu
 [Accept Stripe]:./stripe.md#accept-stripe
 [Remove Stripe]:./stripe.md#remove-stripe
 [stripe record]:./stripe.md#stripe-record
+[stripe protocol]:./stripe.md
 [PDP accept]:./pdp.md#pdp-accept
 [principal]:https://github.com/ucan-wg/spec#principals
 [UCAN]:https://github.com/ucan-wg/spec

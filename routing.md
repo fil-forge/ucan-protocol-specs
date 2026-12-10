@@ -148,6 +148,8 @@ The `args.candidates` field MUST contain one or more entries. Every key MUST be 
 
 The `args.level` field, when set, MUST be the index into each candidate's `path` of the [failure domain] stripes are spread across. Every candidate of a policy that sets a `level` MUST have a `path` with an entry at that index.
 
+No entry of a candidate's `path` may be an empty string, whether or not the policy sets a `level`.
+
 #### Put Routing Policy Invocation Example
 
 > ℹ️ Note: examples show the invocation payload; the enclosing signed envelope is elided. We use `// "/": "bafy.."` comments to denote the [task][UCAN task] link of the invocation.
@@ -182,6 +184,7 @@ Invocation MUST fail if any of the following is true:
 1. The candidate set is empty _(error name `InvalidCandidates`)_.
 1. A candidate does not identify a storage node registered with the upload service _(error name `InvalidCandidates`)_.
 1. `args.level` is set and a candidate has no `path`, or a `path` with no entry at that index _(error name `InvalidPath`)_.
+1. A candidate's `path` has an empty entry _(error name `InvalidPath`)_.
 
 Invocation MUST succeed otherwise. The success value is an empty map.
 

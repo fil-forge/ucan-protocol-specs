@@ -397,7 +397,7 @@ Invocation MUST fail if any of the following is true:
 1. The stripe's deadline passed before the stripe was complete _(error name `StripeExpired`)_.
 1. The space came to hold S, from another add of the same data, after storage nodes had begun to accept the pieces of this one _(error name `StripeExists`)_.
 
-The invocation fails as soon as the stripe cannot complete, and does not wait for every put.
+The upload service runs the task once the put of every slot is concluded, with a success or a failure, or at the stripe's deadline. A stripe with a failed put whose other puts are never concluded fails at its deadline.
 
 The deadline of a pending stripe is the latest expiry of its allocations, plus a grace period the upload service chooses for accepts in flight.
 
@@ -520,7 +520,7 @@ Executing the invocation, the upload service MUST delete the stripe record from 
 
 Removal MUST be idempotent: removing a stripe the space does not hold MUST succeed. A successful receipt is final: afterwards the space holds no stripe S. The success value is an empty map.
 
-The releases MAY finish after the receipt is issued. The upload service MUST keep what each release needs until that release has succeeded: the stripe record, the storage node of the slot, and the `/stripe/remove` invocation with its proofs. A release whose storage node cannot be reached is sent again as it was, until the `/stripe/remove` invocation expires. A release a storage node refuses is not sent again.
+The releases MAY finish after the receipt is issued. The upload service MUST keep what each release needs: the stripe record, the storage node of the slot, and the `/stripe/remove` invocation with its proofs. A release whose storage node cannot be reached SHOULD be sent again as it was, a bounded number of times. A storage node checks that the `/stripe/remove` invocation it is shown is still valid, so a release cannot succeed after that invocation expires. A release a storage node refuses is not sent again. A storage node that stays out of reach keeps its piece, as it does for a [Remove Blob] it missed.
 
 #### Remove Stripe Receipt Schema
 
@@ -591,9 +591,10 @@ The upload service places a stripe on the candidates of the space's [routing pol
 
 - no two pieces are on the same storage node
 - no failure domain holds more than m pieces of a Reed-Solomon stripe, or more than one copy of a copies stripe
-- the pieces are spread across the failure domains as evenly as the domains allow
 
-The upload service MUST check that the policy can hold the stripe against every candidate of the policy, whether or not the node is taking data. A policy that cannot fails the [Add Stripe] with `InsufficientFailureDomains`, so that failure always means the policy needs changing. The upload service MUST NOT place a stripe with less spread when a node is out of service: the [Add Stripe] fails with `CandidateUnavailable`.
+The first two are limits that every placement keeps. Within them, the upload service SHOULD spread the pieces across the failure domains as evenly as the storage nodes taking data allow.
+
+The upload service MUST check that the policy can hold the stripe within the limits against every candidate of the policy, whether or not the node is taking data. A policy that cannot fails the [Add Stripe] with `InsufficientFailureDomains`, so that failure always means the policy needs changing. When the policy can hold the stripe but the candidates taking data cannot hold it within the limits, the [Add Stripe] fails with `CandidateUnavailable`: the upload service MUST NOT exceed a limit to work around a node that is out of service. With nodes out of service a stripe MAY be placed less evenly than the whole policy would allow.
 
 Among the placements the rule allows, the upload service MAY use any of its normal routing considerations to choose.
 
