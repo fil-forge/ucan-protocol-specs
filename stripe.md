@@ -592,7 +592,7 @@ The upload service places a stripe on the candidates of the space's [routing pol
 - no two pieces are on the same storage node
 - no failure domain holds more than m pieces of a Reed-Solomon stripe, or more than one copy of a copies stripe
 
-The first two are limits that every placement keeps. Within them, the upload service SHOULD spread the pieces across the failure domains as evenly as the storage nodes taking data allow.
+Every placement keeps both limits. Within them, the upload service SHOULD spread the pieces across the failure domains as evenly as the storage nodes taking data allow.
 
 The upload service MUST check that the policy can hold the stripe within the limits against every candidate of the policy, whether or not the node is taking data. A policy that cannot fails the [Add Stripe] with `InsufficientFailureDomains`, so that failure always means the policy needs changing. When the policy can hold the stripe but the candidates taking data cannot hold it within the limits, the [Add Stripe] fails with `CandidateUnavailable`: the upload service MUST NOT exceed a limit to work around a node that is out of service. With nodes out of service a stripe MAY be placed less evenly than the whole policy would allow.
 
