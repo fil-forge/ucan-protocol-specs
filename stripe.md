@@ -1,4 +1,4 @@
-# Stripe Protocol
+# Erasure Coding Protocol
 
 ![draft](https://img.shields.io/badge/status-draft-yellow.svg?style=flat-square)
 
@@ -8,7 +8,7 @@
 
 ## Abstract
 
-The stripe protocol allows authorized agents to store a chunk of data as several pieces on different storage nodes, so that the data survives the loss of some of them.
+The erasure coding protocol allows authorized agents to store a chunk of data as a stripe: several pieces on different storage nodes, so that the data survives the loss of some of them.
 
 ## Language
 

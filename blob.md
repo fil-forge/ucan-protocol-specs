@@ -964,7 +964,7 @@ Executing the invocation, the upload service MUST recover every storage node hol
 
 Storage nodes MAY be recovered from the invocation log: the receipt of the [Add Blob] task that registered the blob awaits the [Accept Blob] task, whose subject is the storage node holding the blob.
 
-A storage node keeps one claim for each digest and space, and a piece of one of the space's [stripes][stripe protocol] with the same digest on the same storage node relies on the same claim. The upload service MUST NOT invoke [Release Blob] on such a storage node: the claim stays until the stripe is removed.
+A storage node keeps one claim for each digest and space, and a piece of one of the space's [stripes][erasure coding protocol] with the same digest on the same storage node relies on the same claim. The upload service MUST NOT invoke [Release Blob] on such a storage node: the claim stays until the stripe is removed.
 
 Release forwarding is best-effort: a failed [Release Blob] MUST NOT fail the removal. Release is idempotent, so a missed storage node MAY be reconciled by retries or provider hygiene processes.
 
@@ -1425,7 +1425,7 @@ Anyone who holds the [Add Blob] task link can derive the [Put Blob] key and issu
 [Accept Stripe]:./stripe.md#accept-stripe
 [Remove Stripe]:./stripe.md#remove-stripe
 [stripe record]:./stripe.md#stripe-record
-[stripe protocol]:./stripe.md
+[erasure coding protocol]:./stripe.md
 [PDP accept]:./pdp.md#pdp-accept
 [principal]:https://github.com/ucan-wg/spec#principals
 [UCAN]:https://github.com/ucan-wg/spec

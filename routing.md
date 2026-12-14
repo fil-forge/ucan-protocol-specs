@@ -347,7 +347,7 @@ The upload service MAY use any of its normal routing considerations to choose am
 
 An [Add Blob] invocation on a space with no policy reference is routed as if this protocol did not exist.
 
-An [Add Stripe] invocation is placed across the candidates of the space's policy by their failure domains, as the [stripe protocol][stripe placement] specifies. It fails on a space with no policy reference.
+An [Add Stripe] invocation is placed across the candidates of the space's policy by their failure domains, as the [erasure coding protocol][stripe placement] specifies. It fails on a space with no policy reference.
 
 ## Replication
 
