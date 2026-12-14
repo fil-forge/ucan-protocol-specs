@@ -1082,7 +1082,7 @@ type ReleaseOK struct{}
 A removal by the space travels with its proofs. The storage node MUST check that it is a valid invocation whose subject is `args.space`, with a proof chain rooted at the space, and that it is one of:
 
 - A [Remove Blob] task whose digest equals `args.digest`.
-- A [Remove Stripe] task. A stripe is removed by the link of its [stripe record], which names no digest, so the `meta` field of the release MUST hold the record under the key `record`, as its DAG-CBOR bytes. The storage node MUST check that the link of the record is the `stripe` the removal names, and that the record lists `args.digest` as one of its pieces.
+- A [Remove Stripe] task. A stripe is removed by the link of its [stripe record], which names no digest, so the `meta` field of the release MUST hold the record under the key `record`, as its DAG-CBOR bytes. The storage node MUST check that the link of the record is the `stripe` the removal names, and that the record holds `args.digest`: as one of the `pieces` of a Reed-Solomon stripe, or as the `digest` of a copies stripe.
 
 A stripe that failed was never stored, so the space has no removal to issue for it. Its cause is the [Accept Stripe] task that failed. The request [container][UCAN container] MUST also carry the receipt of that task, and the space's [Add Stripe] invocation with its proofs. The storage node MUST check that:
 
