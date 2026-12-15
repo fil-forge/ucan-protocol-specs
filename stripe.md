@@ -206,7 +206,9 @@ The `args.scheme` field MUST be set to the scheme the client makes the pieces wi
 
 The `args.size` field MUST be set to the number of bytes of data the stripe stores. The upload service works out the length of each piece from it and the scheme, as [Piece Lengths] describes for a Reed-Solomon scheme. Every piece of a copies stripe is `size` bytes.
 
-The only minimum this protocol sets on `size` is that every piece is at least one byte. Which scheme stores data of a given size is the client's choice. A Reed-Solomon stripe costs an allocation on each of k + m storage nodes however small the data, so a client MAY store data below a size it chooses as copies.
+The only minimum this protocol requires of `size` is that every piece is at least one byte. Which scheme stores data of a given size is the client's choice. A Reed-Solomon stripe costs an allocation on each of k + m storage nodes however small the data, so a client MAY store data below a size it chooses as copies.
+
+An upload service MAY set a higher minimum of its own for a Reed-Solomon stripe, and fail an invocation below it _(error name `InvalidSize`)_. A client that receives this failure can store the data as copies instead.
 
 The `args.digestCode` field MUST be set to the [multicodec] code of the [multihash] function the digest of every piece is computed with.
 
@@ -251,7 +253,7 @@ Invocation MUST fail if any of the following is true:
 1. The invocation has no expiry, or expires later than it may _(error name `InvalidExpiration`)_.
 1. The key of `args.scheme` is not one the upload service supports _(error name `UnsupportedScheme`)_.
 1. A parameter of the scheme is out of range: `k`, `m`, `cellSize` or `copies` is less than 1, `k + m` is greater than 256, or `copies` is greater than 256 _(error name `InvalidScheme`)_.
-1. `args.size` is 0, or a Reed-Solomon scheme would leave a data piece empty _(error name `InvalidSize`)_.
+1. `args.size` is 0, a Reed-Solomon scheme would leave a data piece empty, or `args.size` is below a minimum the upload service sets for a Reed-Solomon stripe _(error name `InvalidSize`)_.
 1. The largest piece would be larger than the largest blob the storage nodes accept _(error name `PieceTooLarge`)_.
 1. The upload service, or a storage node chosen for a slot, does not support `args.digestCode` _(error name `UnsupportedDigestCode`)_.
 1. The space has no [routing policy], or refers to one that no longer exists _(error name `NoRoutingPolicy`)_.
