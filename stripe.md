@@ -206,6 +206,8 @@ The `args.scheme` field MUST be set to the scheme the client makes the pieces wi
 
 The `args.size` field MUST be set to the number of bytes of data the stripe stores. The upload service works out the length of each piece from it and the scheme, as [Piece Lengths] describes for a Reed-Solomon scheme. Every piece of a copies stripe is `size` bytes.
 
+The only minimum this protocol sets on `size` is that every piece is at least one byte. Which scheme stores data of a given size is the client's choice. A Reed-Solomon stripe costs an allocation on each of k + m storage nodes however small the data, so a client MAY store data below a size it chooses as copies.
+
 The `args.digestCode` field MUST be set to the [multicodec] code of the [multihash] function the digest of every piece is computed with.
 
 The invocation MUST carry a non-empty `nonce`. Every [Put Blob] task of the stripe is signed with one key derived from the [task][UCAN task] link of the invocation, and two stripes of the same size and scheme would otherwise share it.
